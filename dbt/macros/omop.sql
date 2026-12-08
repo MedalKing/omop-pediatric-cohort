@@ -1,7 +1,8 @@
 {#- Small helpers that Databricks SQL and DuckDB both understand. -#}
 
-{#- Date of birth: birth_datetime if present, else year/month/day of birth (month and day
-    default to 1 when missing, which the data quality checks count). -#}
+{#- Date of birth: birth_datetime if present, else year/month/day of birth. A missing
+    month or day defaults to 1, which can make a 17-year-old 18 on the index date; the
+    data quality check birth_date_complete counts the persons this applies to. -#}
 {% macro birth_date(alias='p') -%}
     coalesce(
         cast({{ alias }}.birth_datetime as date),

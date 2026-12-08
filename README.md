@@ -2,42 +2,44 @@
 
 A paediatric research cohort built on the OMOP Common Data Model, in Databricks, from
 **synthetic** patient data. It loads a public Synthea-generated OMOP dataset into Delta
-tables, defines a cohort of children with a first asthma diagnosis the way an OHDSI cohort
+tables, defines a cohort of children with a first recorded asthma diagnosis the way an OHDSI cohort
 definition is written, derives documented research variables, checks the source data's
 quality and coverage, and writes a cohort report with an attrition table and a "Table 1".
 One Databricks job, deployed with an Asset Bundle, runs it end to end.
 
 It is a small portfolio project, built with AI coding agents
-(Claude Code). No real patient data is used anywhere, and the results say nothing about
+(Claude Code). The first version was then reviewed by two other AI models (Gemini and GPT),
+and their findings that held up were fixed: SQL edge cases with tests on deliberately broken
+data, consistent data quality denominators, and disclosure control in the federated demo. No real patient data is used anywhere, and the results say nothing about
 real patients.
 
 ## Results
 
-From job run 82133482372393 on 8 December 2026 on Databricks (Free Edition, serverless and a SQL warehouse); the
+From job run 753447958202394 on 8 December 2026 on Databricks (Free Edition, serverless and a SQL warehouse); the
 full report is [reports/cohort_report.md](reports/cohort_report.md).
 
 | | |
 | --- | --- |
 | Persons in the database | 2,694 (synthetic) |
 | Persons with an asthma diagnosis | 101 |
-| **Cohort: first asthma diagnosis at 0–17 years** | **96** |
-| Data quality checks | 72: 64 pass; 0 error-level failures; 8 warn-level failures (below) |
+| **Cohort: first recorded asthma diagnosis at 0–17 years** | **96** |
+| Data quality checks | 82: 68 pass; 0 error-level failures; 8 warn-level failures (below); 6 not evaluable (no death records, no procedure end dates) |
 | dbt tests and models in the job | all pass |
-| Job duration | 7.1 minutes (ingest 0.7, load 2.8, dbt 3.2, report 0.4) |
+| Job duration | 6.6 minutes (ingest 0.7, load 2.5, dbt 3.1, report 0.4) |
 
 **Attrition**
 
 | Step | Rule | Persons | Removed |
 | ---: | --- | ---: | ---: |
 | 0 | Persons in the database | 2,694 | |
-| 1 | Entry event: a first asthma diagnosis (any age) | 101 | 2,593 |
+| 1 | Entry event: first recorded asthma diagnosis (any age) | 101 | 2,593 |
 | 2 | Index date within an observation period | 101 | 0 |
 | 3 | Aged 0–17 years on the index date | 96 | 5 |
 | 4 | ≥ 365 days of observation before index | 96 | 0 |
 | 5 | ≥ 365 days of observation after index | 96 | 0 |
 | 6 | Exclude: cystic fibrosis on or before index | 96 | 0 |
 
-**Table 1 (excerpt)**: median age at index 3 years (IQR 2–4); 51 female (53.1%);
+**Table 1 (excerpt)**: median age at index 3 years (IQR 2–4, range 2–4); 51 female (53.1%);
 baseline allergic rhinitis 13 (13.5%), atopic dermatitis 16 (16.7%); in the year after
 diagnosis an inhaled corticosteroid 96 (100%), a short-acting beta-agonist 96 (100%), oral
 prednisone 3 (3.1%), any inpatient visit 1 (1.0%), any emergency visit 0.
@@ -55,8 +57,11 @@ prednisone 3 (3.1%), any inpatient visit 1 (1.0%), any emergency visit 0.
   unmapped (`concept_id = 0`) records in every event table.
 
 **Federated-style demo**: the same cohort SQL ran unchanged on two simulated sites
-(1,342 and 1,352 persons); each exported only aggregate counts with counts of 1–4
-suppressed, and the coordinator's totals (48 + 48 = 96) equal the pooled run.
+(1,342 and 1,352 persons); each exported only aggregate counts, with counts of 1–4 hidden
+and all others rounded to the nearest 5 so that small numbers cannot be recovered by
+subtracting one count from another. The coordinator's totals are therefore approximate
+(cohort ≈ 50 + 50 = 100, against 96 pooled), and a test checks that they are within the
+rounding error of the pooled run ([docs/federated.md](docs/federated.md)).
 
 ## How it works
 
@@ -103,9 +108,15 @@ cross-database macros), so the same models also run locally and in CI on DuckDB.
   diagnosis, a diagnosis outside observation). The whole dbt project runs on DuckDB,
   including both site runs and the coordinator, and the tests compare attrition, cohort,
   variables and data quality flags with the expected values.
+- **The same fixture, broken on purpose**
+  ([tests/test_dbt_broken_data.py](tests/test_dbt_broken_data.py)): overlapping observation
+  periods, gender concept 0, an index concept missing from the vocabulary, a required field
+  left empty, and a site with no persons. The cohort must not change, the right data
+  quality checks must fail, and nothing may crash.
 - **dbt tests** in the pipeline: schema tests and singular tests (attrition never
   increases; attrition, cohort, variables and Table 1 agree on N; Table 1 categories add
-  up; no small counts leave a site; site sums equal the pooled counts), and the
+  up; no small or unrounded counts leave a site; site sums equal the pooled attrition and
+  Table 1 counts within the rounding error), and the
   error-level data quality checks.
 - **GitHub Actions** ([.github/workflows/ci.yml](.github/workflows/ci.yml)): ruff, pytest
   (Python 3.12 and JDK 17, as on Databricks serverless), and `dbt parse` with the
@@ -118,6 +129,7 @@ JDK 17.
 
 ```bash
 uv venv -p 3.12 && uv pip install -e '.[dev]'
+source .venv/bin/activate    # or prefix the commands below with `uv run`
 pytest                       # Python tests, and dbt on DuckDB against the fixture
 scripts/run_local.sh         # the whole pipeline on DuckDB -> reports/local_report.md
 ```
@@ -133,7 +145,7 @@ scripts/fetch_report.sh      # copy the report from the volume into reports/
 ```
 
 Schemas, the catalog and the warehouse are bundle variables in
-[databricks.yml](databricks.yml). A run on the Free Edition workspace took about
+[databricks.yml](databricks.yml). A run on the Free Edition workspace takes about
 7 minutes.
 
 ## Data and licences
@@ -164,7 +176,7 @@ childhood conditions, and every person is observed from birth.
   Synthea generates people from US demographic statistics and moves them through
   hand-written disease and care modules. Its asthma module gives a diagnosis in early
   childhood and then guideline care, so every simulated child in the cohort is aged 2–4 at
-  diagnosis and receives an inhaled corticosteroid and a reliever. Real data would show
+  diagnosis (the range in Table 1) and receives an inhaled corticosteroid and a reliever. Real data would show
   later onset, diagnostic uncertainty, non-adherence and differences between services.
 - **This extract's coverage.** The persons were born 1908–1986 and are observed from birth
   to their last record (at the latest 2019), so the index dates fall between 1914 and 1988. `visit_occurrence` holds

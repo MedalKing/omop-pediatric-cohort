@@ -20,11 +20,13 @@ vars:
   cdm_schema: omop_cdm
   # results_schema: unset = the target schema (see macros/generate_schema_name.sql)
   site_id: pooled
-  # Federated demo: each site's results schema, and the smallest count a site exports
-  # (smaller non-zero counts leave the site as "<5").
+  # Federated demo: each site's results schema, the smallest count a site exports
+  # (smaller non-zero counts leave the site as "<5"), and the base the other counts are
+  # rounded to (models/cohort/site_export.sql).
   site_a_results_schema: omop_site_a_results
   site_b_results_schema: omop_site_b_results
   min_cell_count: 5
+  rounding_base: 5
   # Cohort parameters (docs/cohort_definition.md).
   min_age: 0
   max_age: 17
