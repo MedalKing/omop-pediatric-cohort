@@ -1,0 +1,94 @@
+resources:
+  jobs:
+    omop_pipeline:
+      name: omop-pediatric-cohort pipeline
+      description: >-
+        Downloads the synthetic OMOP dataset into a UC volume, loads it as CDM v5.4 Delta
+        tables, builds the paediatric asthma cohort, its variables and the data quality
+        checks with dbt (also on two simulated sites), and writes the cohort report.
+
+      max_concurrent_runs: 1
+
+      email_notifications:
+        on_failure:
+          - ${workspace.current_user.userName}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+        # dbt-databricks pins an older databricks-sdk, so dbt gets its own environment.
+        - environment_key: dbt
+          spec:
+            environment_version: "4"
+            dependencies:
+              - -r ${workspace.file_path}/dbt/requirements.txt
+
+      tasks:
+        # Raw layer: the pinned zip, checked against its SHA-256, unpacked to the volume.
+        - task_key: ingest
+          environment_key: default
+          python_wheel_task:
+            package_name: omop_pediatric_cohort
+            entry_point: omop-ingest
+            parameters:
+              - --raw-root
+              - /Volumes/${var.catalog}/${var.raw_schema}/${var.volume}
+
+        # OMOP layer: one Delta table per CDM v5.4 table, plus the two simulated sites.
+        - task_key: load
+          depends_on:
+            - task_key: ingest
+          environment_key: default
+          python_wheel_task:
+            package_name: omop_pediatric_cohort
+            entry_point: omop-load
+            parameters:
+              - --raw-root
+              - /Volumes/${var.catalog}/${var.raw_schema}/${var.volume}
+              - --catalog
+              - ${var.catalog}
+              - --schema
+              - ${var.cdm_schema}
+              - --sites
+              - ${var.site_a_schema},${var.site_b_schema}
+
+        # dbt on the SQL warehouse: (1) data quality checks, cohort, variables and Table 1
+        # on the full CDM, with their tests; (2, 3) the same cohort models, unchanged, on
+        # each simulated site, writing to the site's own results schema; (4) the
+        # coordinator, which reads only the sites' aggregate exports.
+        - task_key: dbt_build
+          depends_on:
+            - task_key: load
+          environment_key: dbt
+          dbt_task:
+            project_directory: ../dbt
+            warehouse_id: ${var.warehouse_id}
+            catalog: ${var.catalog}
+            schema: ${var.results_schema}
+            commands:
+              - "dbt build --exclude tag:federated --vars '{cdm_catalog: ${var.catalog}, cdm_schema: ${var.cdm_schema}}'"
+              - "dbt build --select tag:cohort --indirect-selection cautious --vars '{cdm_catalog: ${var.catalog}, cdm_schema: ${var.site_a_schema}, results_schema: ${var.site_a_schema}_results, site_id: site_a}'"
+              - "dbt build --select tag:cohort --indirect-selection cautious --vars '{cdm_catalog: ${var.catalog}, cdm_schema: ${var.site_b_schema}, results_schema: ${var.site_b_schema}_results, site_id: site_b}'"
+              - "dbt build --select tag:federated --vars '{cdm_catalog: ${var.catalog}, site_a_results_schema: ${var.site_a_schema}_results, site_b_results_schema: ${var.site_b_schema}_results}'"
+
+        - task_key: report
+          depends_on:
+            - task_key: dbt_build
+          environment_key: default
+          python_wheel_task:
+            package_name: omop_pediatric_cohort
+            entry_point: omop-report
+            parameters:
+              - --catalog
+              - ${var.catalog}
+              - --results-schema
+              - ${var.results_schema}
+              - --cdm-schema
+              - ${var.cdm_schema}
+              - --run
+              - "job run {{job.run_id}}"
+              - --out
+              - /Volumes/${var.catalog}/${var.raw_schema}/${var.volume}/reports/cohort_report.md

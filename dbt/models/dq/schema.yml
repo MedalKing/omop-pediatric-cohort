@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: dq_results
+    description: >-
+      Data quality checks on the loaded CDM, one row per check (docs/data_quality.md).
+    columns:
+      - name: check_number
+        tests: [unique, not_null]
+      - name: severity
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['error', 'warn']
+      - name: passed
+        tests: [not_null]
+
+  - name: coverage_summary
+    description: Observation coverage of the data, for a paediatric question.

@@ -1,0 +1,26 @@
+version: 2
+
+sources:
+  - name: cdm
+    description: >-
+      OMOP CDM v5.4 tables written by the load task (src/omop_cohort/load.py), one Delta
+      table per CDM table, plus etl_load_log. The site runs of the federated demo point
+      cdm_schema at a site's schema.
+    database: "{{ var('cdm_catalog') if target.type != 'duckdb' else target.database }}"
+    schema: "{{ var('cdm_schema') }}"
+    tables:
+      - name: person
+      - name: observation_period
+      - name: visit_occurrence
+      - name: condition_occurrence
+      - name: drug_exposure
+      - name: procedure_occurrence
+      - name: measurement
+      - name: observation
+      - name: death
+      - name: concept
+      - name: concept_ancestor
+      - name: vocabulary
+      - name: cdm_source
+      - name: etl_load_log
+        description: One row per loaded table, with what the load had to change.

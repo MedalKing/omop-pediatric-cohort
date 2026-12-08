@@ -1,0 +1,15 @@
+version: 2
+
+# The coordinator of the federated demo reads only the sites' site_export tables
+# (aggregate counts, small counts suppressed), never their CDM or cohort tables.
+sources:
+  - name: site_a
+    database: "{{ var('cdm_catalog') if target.type != 'duckdb' else target.database }}"
+    schema: "{{ var('site_a_results_schema') }}"
+    tables:
+      - name: site_export
+  - name: site_b
+    database: "{{ var('cdm_catalog') if target.type != 'duckdb' else target.database }}"
+    schema: "{{ var('site_b_results_schema') }}"
+    tables:
+      - name: site_export
