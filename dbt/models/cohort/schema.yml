@@ -1,0 +1,86 @@
+version: 2
+
+models:
+  - name: concept_sets
+    description: Concept sets (seeds/concept_set_items.csv) resolved with concept_ancestor.
+    columns:
+      - name: concept_set
+        tests: [not_null]
+
+  - name: cohort_entry_events
+    description: First asthma diagnosis per person, with its observation period if any.
+    columns:
+      - name: person_id
+        tests: [unique, not_null]
+
+  - name: cohort_inclusion
+    description: One row per entry event, with one boolean per inclusion rule.
+    columns:
+      - name: person_id
+        tests: [unique, not_null]
+
+  - name: cohort_attrition
+    description: Persons remaining after each cohort step, and how many each step removed.
+    columns:
+      - name: step
+        tests: [unique, not_null]
+
+  - name: asthma_cohort
+    description: The cohort in the OHDSI cohort table layout.
+    columns:
+      - name: subject_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: source('cdm', 'person')
+                field: person_id
+      - name: cohort_start_date
+        tests: [not_null]
+      - name: cohort_end_date
+        tests: [not_null]
+
+  - name: cohort_variables
+    description: Research variables, one row per cohort member (docs/variables.md).
+    columns:
+      - name: person_id
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('asthma_cohort')
+                field: subject_id
+      - name: age_at_index
+        tests:
+          - not_null
+          - between:
+              arguments:
+                min_value: "{{ var('min_age') }}"
+                max_value: "{{ var('max_age') }}"
+      - name: prior_observation_days
+        tests:
+          - between:
+              arguments:
+                min_value: "{{ var('prior_observation_days') }}"
+                max_value: 100000
+      - name: post_observation_days
+        tests:
+          - between:
+              arguments:
+                min_value: "{{ var('post_observation_days') }}"
+                max_value: 100000
+      - name: sex
+        tests:
+          - accepted_values:
+              arguments:
+                values: ['MALE', 'FEMALE', 'Unknown']
+
+  - name: cohort_table1
+    description: Cohort characteristics ("Table 1"), one row per line.
+
+  - name: site_export
+    description: >-
+      The aggregate counts a site shares in the federated demo; counts below
+      min_cell_count are suppressed.

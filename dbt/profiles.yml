@@ -1,0 +1,19 @@
+# Local runs only: the Databricks job writes its own profile for the dbt task.
+#   databricks  DATABRICKS_HOST, DATABRICKS_TOKEN, DBT_DATABRICKS_HTTP_PATH
+#   duckdb      DBT_DUCKDB_PATH (a file made by scripts/local_duckdb.py or the tests)
+omop_pediatric:
+  target: databricks
+  outputs:
+    databricks:
+      type: databricks
+      host: "{{ env_var('DATABRICKS_HOST', 'placeholder') | replace('https://', '') | trim('/') }}"
+      http_path: "{{ env_var('DBT_DATABRICKS_HTTP_PATH', 'placeholder') }}"
+      token: "{{ env_var('DATABRICKS_TOKEN', 'placeholder') }}"
+      catalog: "{{ env_var('DBT_CATALOG', 'workspace') }}"
+      schema: "{{ env_var('DBT_SCHEMA', 'omop_results_dev') }}"
+      threads: 4
+    duckdb:
+      type: duckdb
+      path: "{{ env_var('DBT_DUCKDB_PATH', 'omop.duckdb') }}"
+      schema: omop_results
+      threads: 1

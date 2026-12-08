@@ -1,0 +1,14 @@
+concept_set,concept_id,concept_name,vocabulary_id,concept_code,include_descendants,is_excluded
+asthma,317009,Asthma,SNOMED,195967001,true,false
+cystic_fibrosis,441267,Cystic fibrosis,SNOMED,190905008,true,false
+allergic_rhinitis,257007,Allergic rhinitis,SNOMED,61582004,true,false
+atopic_dermatitis,133834,Atopic dermatitis,SNOMED,24079001,true,false
+acute_bronchitis,260139,Acute bronchitis,SNOMED,10509002,true,false
+pneumonia,255848,Pneumonia,SNOMED,233604007,true,false
+inhaled_corticosteroid,1149380,fluticasone,RxNorm,41126,true,false
+short_acting_beta_agonist,1154343,Albuterol,RxNorm,435,true,false
+oral_corticosteroid,1551099,Prednisone,RxNorm,8640,true,false
+inpatient_visit,9201,Inpatient Visit,Visit,IP,true,false
+inpatient_visit,262,Emergency Room and Inpatient Visit,Visit,ERIP,true,false
+emergency_visit,9203,Emergency Room Visit,Visit,ER,true,false
+emergency_visit,262,Emergency Room and Inpatient Visit,Visit,ERIP,true,false

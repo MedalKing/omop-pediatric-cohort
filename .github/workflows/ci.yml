@@ -1,0 +1,87 @@
+name: CI
+
+# Branch pushes are covered by their pull request; push builds run only on main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # Python tests (ingest, the Spark loader, the report) and the dbt project on DuckDB
+  # against the hand-made fixture. Python 3.12 and JDK 17, as on Databricks serverless.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      # Spark fetches the Delta JARs through Ivy on first start.
+      - uses: actions/cache@v6
+        with:
+          path: ~/.ivy2.5.2
+          key: ivy-${{ hashFiles('pyproject.toml') }}
+          restore-keys: ivy-
+
+      - name: Install
+        run: pip install -e '.[dev]'
+
+      - name: Lint
+        run: |
+          ruff check .
+          ruff format --check .
+
+      - name: Test
+        run: pytest
+
+  # The dbt project parsed for Databricks, without a connection: the profile reads only
+  # environment variables, so placeholders are enough. It runs against a warehouse in
+  # the Databricks job, and against DuckDB in the test job above.
+  dbt-databricks:
+    name: dbt parse (Databricks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: dbt
+    env:
+      DATABRICKS_HOST: https://placeholder.cloud.databricks.com
+      DATABRICKS_TOKEN: placeholder
+      DBT_DATABRICKS_HTTP_PATH: /sql/1.0/warehouses/placeholder
+      DBT_SEND_ANONYMOUS_USAGE_STATS: "false"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: dbt/requirements.txt
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      # --warn-error: a deprecation or an unused config path fails the build.
+      - name: Parse
+        run: dbt --warn-error parse --profiles-dir . --target databricks
+
+      - name: List models and tests
+        run: dbt ls --profiles-dir . --target databricks --resource-type model test seed

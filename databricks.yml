@@ -1,0 +1,60 @@
+# Databricks Asset Bundle: one job runs the whole pipeline (resources/omop_pipeline.job.yml).
+# The workspace comes from the environment (DATABRICKS_HOST and DATABRICKS_TOKEN, or a CLI
+# profile), so no workspace URL is in the repo.
+#
+#   databricks bundle deploy               # builds the wheel and deploys the job
+#   databricks bundle run omop_pipeline    # runs it end to end
+bundle:
+  name: omop-pediatric-cohort
+
+include:
+  - resources/*.yml
+
+# The job runs the wheel and the dbt project; the workspace copy doesn't need the Python
+# tests, scripts or reports. These patterns match at any depth, so they name files in
+# tests/ rather than the folder: dbt/tests holds the dbt project's SQL tests.
+sync:
+  exclude:
+    - tests/*.py
+    - scripts/**
+    - reports/**
+    - docs/**
+
+artifacts:
+  default:
+    type: whl
+    build: uv build --wheel
+    path: .
+
+variables:
+  catalog:
+    description: Unity Catalog catalog for every schema of this project
+    default: workspace
+  raw_schema:
+    description: Schema of the volume with the raw files and the report
+    default: omop_raw
+  volume:
+    description: Volume with the raw files (one folder per dataset and checksum)
+    default: files
+  cdm_schema:
+    description: OMOP CDM v5.4 tables (load task)
+    default: omop_cdm
+  results_schema:
+    description: Cohort, variables, data quality and report tables (dbt)
+    default: omop_results
+  site_a_schema:
+    description: Federated demo, site A's CDM tables
+    default: omop_site_a
+  site_b_schema:
+    description: Federated demo, site B's CDM tables
+    default: omop_site_b
+  warehouse_id:
+    description: SQL warehouse the dbt task runs on, looked up by name
+    lookup:
+      warehouse: Serverless Starter Warehouse
+
+targets:
+  dev:
+    # Development mode: the job is named "[dev <user>] ..."; it has no schedule.
+    mode: development
+    default: true

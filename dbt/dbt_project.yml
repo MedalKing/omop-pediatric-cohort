@@ -1,0 +1,52 @@
+# The cohort, its variables, the data quality checks and the report tables, on top of the
+# OMOP CDM tables that the load task writes. The same SQL runs on Databricks (the job)
+# and on DuckDB (tests/test_dbt_fixture.py), so it sticks to functions both have, plus
+# dbt's cross-database macros.
+name: omop_pediatric
+version: "0.1.0"
+profile: omop_pediatric
+require-dbt-version: [">=1.10.0", "<2.0.0"]
+
+model-paths: ["models"]
+macro-paths: ["macros"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+clean-targets: ["target", "dbt_packages", "logs"]
+
+vars:
+  # Where the OMOP CDM tables are. The site runs of the federated demo point these at a
+  # site's schema and write the results to that site's results schema.
+  cdm_catalog: workspace
+  cdm_schema: omop_cdm
+  # results_schema: unset = the target schema (see macros/generate_schema_name.sql)
+  site_id: pooled
+  # Federated demo: each site's results schema, and the smallest count a site exports
+  # (smaller non-zero counts leave the site as "<5").
+  site_a_results_schema: omop_site_a_results
+  site_b_results_schema: omop_site_b_results
+  min_cell_count: 5
+  # Cohort parameters (docs/cohort_definition.md).
+  min_age: 0
+  max_age: 17
+  prior_observation_days: 365
+  post_observation_days: 365
+  followup_days: 365
+
+seeds:
+  omop_pediatric:
+    +tags: ["cohort"]
+    concept_set_items:
+      +column_types:
+        concept_id: bigint
+        include_descendants: boolean
+        is_excluded: boolean
+
+models:
+  omop_pediatric:
+    +materialized: table
+    cohort:
+      +tags: ["cohort"]
+    dq:
+      +tags: ["dq"]
+    federated:
+      +tags: ["federated"]

@@ -240,3 +240,4 @@ dbt/dbt_packages/
 *.duckdb
 *.duckdb.wal
 /data/
+reports/local_report.md

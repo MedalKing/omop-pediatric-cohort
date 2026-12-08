@@ -1,0 +1,6 @@
+version: 2
+
+models:
+  - name: federated_summary
+    description: >-
+      The coordinator's combined counts from the sites' exports (docs/federated.md).
