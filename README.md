@@ -7,16 +7,56 @@ definition is written, derives documented research variables, checks the source 
 quality and coverage, and writes a cohort report with an attrition table and a "Table 1".
 One Databricks job, deployed with an Asset Bundle, runs it end to end.
 
-It is a small portfolio project: about two days of work, built with AI coding agents
+It is a small portfolio project, built with AI coding agents
 (Claude Code). No real patient data is used anywhere, and the results say nothing about
 real patients.
 
 ## Results
 
-From job run __RUN__ on Databricks (Free Edition, serverless and a SQL warehouse); the
+From job run 82133482372393 on 8 December 2026 on Databricks (Free Edition, serverless and a SQL warehouse); the
 full report is [reports/cohort_report.md](reports/cohort_report.md).
 
-__RESULTS__
+| | |
+| --- | --- |
+| Persons in the database | 2,694 (synthetic) |
+| Persons with an asthma diagnosis | 101 |
+| **Cohort: first asthma diagnosis at 0–17 years** | **96** |
+| Data quality checks | 72: 64 pass; 0 error-level failures; 8 warn-level failures (below) |
+| dbt tests and models in the job | all pass |
+| Job duration | 7.1 minutes (ingest 0.7, load 2.8, dbt 3.2, report 0.4) |
+
+**Attrition**
+
+| Step | Rule | Persons | Removed |
+| ---: | --- | ---: | ---: |
+| 0 | Persons in the database | 2,694 | |
+| 1 | Entry event: a first asthma diagnosis (any age) | 101 | 2,593 |
+| 2 | Index date within an observation period | 101 | 0 |
+| 3 | Aged 0–17 years on the index date | 96 | 5 |
+| 4 | ≥ 365 days of observation before index | 96 | 0 |
+| 5 | ≥ 365 days of observation after index | 96 | 0 |
+| 6 | Exclude: cystic fibrosis on or before index | 96 | 0 |
+
+**Table 1 (excerpt)**: median age at index 3 years (IQR 2–4); 51 female (53.1%);
+baseline allergic rhinitis 13 (13.5%), atopic dermatitis 16 (16.7%); in the year after
+diagnosis an inhaled corticosteroid 96 (100%), a short-acting beta-agonist 96 (100%), oral
+prednisone 3 (3.1%), any inpatient visit 1 (1.0%), any emergency visit 0.
+
+**What the data quality checks found** (all warn-level, i.e. reported, not blocking):
+
+- 99% of condition, drug, measurement and procedure records point to a
+  `visit_occurrence_id` that does not exist; `visit_occurrence` holds only 1,037 inpatient
+  visits and no outpatient or emergency visits at all.
+- 2,649 of 5,343 observation periods belong to persons who are not in `person` (the
+  extract seems to have been subset by person without subsetting observation periods).
+- `race_concept_id` and `ethnicity_concept_id` values do not exist in the data's
+  `concept` table (100% of non-zero values), so Table 1 uses Synthea's race source value.
+- The load itself was clean: no cast failures, no missing CDM v5.4 fields, and 0%
+  unmapped (`concept_id = 0`) records in every event table.
+
+**Federated-style demo**: the same cohort SQL ran unchanged on two simulated sites
+(1,342 and 1,352 persons); each exported only aggregate counts with counts of 1–4
+suppressed, and the coordinator's totals (48 + 48 = 96) equal the pooled run.
 
 ## How it works
 
@@ -94,7 +134,7 @@ scripts/fetch_report.sh      # copy the report from the volume into reports/
 
 Schemas, the catalog and the warehouse are bundle variables in
 [databricks.yml](databricks.yml). A run on the Free Edition workspace took about
-__DURATION__ minutes, most of it the dbt task on the small SQL warehouse.
+7 minutes.
 
 ## Data and licences
 
@@ -132,7 +172,7 @@ childhood conditions, and every person is observed from birth.
   drug record links to a visit; the visit variables are near zero for that reason. The
   data quality checks report these findings; they would need to be resolved before using
   such data for visit-based outcomes.
-- **Small cohort.** __COHORT__ persons. Enough to show the method and the report, too few
+- **Small cohort.** 96 persons. Enough to show the method and the report, too few
   for any estimate.
 - **Vocabulary subset.** Only the concepts the data uses are present, so some concept sets
   resolve to fewer members than against a full vocabulary (see
