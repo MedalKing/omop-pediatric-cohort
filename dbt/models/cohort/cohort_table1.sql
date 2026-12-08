@@ -1,6 +1,6 @@
--- "Table 1": the cohort's characteristics, one row per line of the table. Counts have
--- n and pct (of the cohort); continuous variables have median, q1 and q3. The report
--- (src/omop_cohort/report.py) formats them.
+-- "Table 1": the cohort's characteristics, one row per line of the table. row_type says
+-- what a row holds: 'count' rows have n and pct (of the cohort); 'continuous' rows have
+-- median, q1, q3, min and max. The report (src/omop_cohort/report.py) formats them.
 {%- set fu = 'index to +' ~ var('followup_days') ~ ' days' -%}
 {%- set flags = [
     (20, 'Baseline conditions (any time up to index)', 'Allergic rhinitis', 'allergic_rhinitis'),
@@ -40,47 +40,54 @@ n as (
 ),
 
 rows_ as (
-    select 0 as section_order, 'Cohort' as section, 'Persons' as characteristic,
-           0 as sort_order, count(*) as n, cast(null as double) as median,
-           cast(null as double) as q1, cast(null as double) as q3
+    select 'count' as row_type, 0 as section_order, 'Cohort' as section,
+           'Persons' as characteristic, 0 as sort_order, count(*) as n,
+           cast(null as double) as median, cast(null as double) as q1,
+           cast(null as double) as q3, cast(null as double) as min_value,
+           cast(null as double) as max_value
     from v
 
     {%- for label, col in continuous %}
     union all
-    select {{ loop.index }}, '{{ label }}', 'Median [IQR]', 0, count({{ col }}),
+    select 'continuous', {{ loop.index }}, '{{ label }}', 'Median [IQR]', 0, count({{ col }}),
            cast({{ quantile(col, 0.5) }} as double),
            cast({{ quantile(col, 0.25) }} as double),
-           cast({{ quantile(col, 0.75) }} as double)
+           cast({{ quantile(col, 0.75) }} as double),
+           cast(min({{ col }}) as double),
+           cast(max({{ col }}) as double)
     from v
     {%- endfor %}
 
     {%- for label, col in categorical %}
     union all
-    select {{ 10 + loop.index }}, '{{ label }}', cast({{ col }} as string), 0, count(*),
-           null, null, null
+    select 'count', {{ 10 + loop.index }}, '{{ label }}', cast({{ col }} as string), 0,
+           count(*), null, null, null, null, null
     from v
     group by {{ col }}
     {%- endfor %}
 
     {%- for order, section, label, expr in flags %}
     union all
-    select {{ order }}, '{{ section }}', '{{ label }}', {{ loop.index }},
-           sum({{ expr }}), null, null, null
+    select 'count', {{ order }}, '{{ section }}', '{{ label }}', {{ loop.index }},
+           sum({{ expr }}), null, null, null, null, null
     from v
     {%- endfor %}
 )
 
 select
     '{{ var("site_id") }}' as site_id,
+    r.row_type,
     r.section_order,
     r.section,
     r.characteristic,
     r.sort_order,
     cast(coalesce(r.n, 0) as bigint) as n,
-    case when r.median is null and n.total > 0
+    case when r.row_type = 'count' and n.total > 0
          then round(100.0 * coalesce(r.n, 0) / n.total, 1) end as pct,
     r.median,
     r.q1,
-    r.q3
+    r.q3,
+    r.min_value,
+    r.max_value
 from rows_ as r
 cross join n

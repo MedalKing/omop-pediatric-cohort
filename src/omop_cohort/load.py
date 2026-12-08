@@ -60,6 +60,11 @@ LOAD_LOG_SCHEMA = StructType(
         StructField("missing_field_count", LongType(), False),
         StructField("cast_failures", StringType(), False),  # JSON {field: count}
         StructField("cast_failure_count", LongType(), False),
+        # Non-blank values of the non-text fields: what the cast check was evaluated on.
+        StructField("checked_value_count", LongType(), False),
+        # Null values in fields the CDM marks required, and how many there could be.
+        StructField("required_null_count", LongType(), False),
+        StructField("required_value_count", LongType(), False),
         StructField("loaded_at", TimestampType(), False),
     ]
 )
@@ -77,8 +82,9 @@ def conform(raw: DataFrame, table: str) -> tuple[DataFrame, dict]:
     """Cast a text DataFrame to the CDM v5.4 fields of ``table``.
 
     Returns the conformed DataFrame (exactly the CDM fields, in spec order) and a dict
-    with the fields that were missing, the source fields that were dropped, and the
-    number of non-blank values per field that failed to cast.
+    with the fields that were missing, the source fields that were dropped, the number
+    of non-blank values per field that failed to cast (and of values checked), and the
+    number of nulls in required fields after casting.
     """
     source_cols = {c.lower(): c for c in raw.columns}
     spec = cdm.table_fields(table)
@@ -104,20 +110,36 @@ def conform(raw: DataFrame, table: str) -> tuple[DataFrame, dict]:
         else F.col(f.name)
         for f in spec
     ]
-    # One pass to count the values that were there but did not cast.
+
+    # One pass for the counts: values that were there but did not cast, values checked,
+    # and nulls in required fields (a value that failed to cast is null after casting).
+    def count(cond: Column, name: str) -> Column:
+        return F.sum(F.when(cond, 1).otherwise(0)).alias(name)
+
     checks = [
-        F.sum(F.when(F.col(f.name).isNotNull() & typed.isNull(), 1).otherwise(0)).alias(f.name)
+        count(F.col(f.name).isNotNull() & typed.isNull(), f"fail__{f.name}")
         for f, typed in zip(spec, typed_cols, strict=True)
         if f.kind != "string"
     ]
-    failures = {}
-    if checks:
-        row = text.select(*checks).first()
-        failures = {k: int(v or 0) for k, v in row.asDict().items() if v}
+    checks += [
+        count(F.col(f.name).isNotNull(), f"checked__{f.name}") for f in spec if f.kind != "string"
+    ]
+    checks += [
+        count(typed.isNull(), f"reqnull__{f.name}")
+        for f, typed in zip(spec, typed_cols, strict=True)
+        if f.required
+    ]
+    checks.append(F.count(F.lit(1)).alias("rows"))
+    row = {k: int(v or 0) for k, v in text.select(*checks).first().asDict().items()}
+    failures = {k[6:]: v for k, v in row.items() if k.startswith("fail__") and v}
+    required = [f for f in spec if f.required]
     return text.select(*typed_cols), {
         "missing_fields": missing,
         "dropped_source_fields": dropped,
         "cast_failures": failures,
+        "checked_value_count": sum(v for k, v in row.items() if k.startswith("checked__")),
+        "required_null_count": sum(v for k, v in row.items() if k.startswith("reqnull__")),
+        "required_value_count": row["rows"] * len(required),
     }
 
 
@@ -172,6 +194,9 @@ def load(
                 "missing_field_count": len(info["missing_fields"]),
                 "cast_failures": json.dumps(info["cast_failures"], sort_keys=True),
                 "cast_failure_count": sum(info["cast_failures"].values()),
+                "checked_value_count": info["checked_value_count"],
+                "required_null_count": info["required_null_count"],
+                "required_value_count": info["required_value_count"],
                 "loaded_at": loaded_at,
             }
         )

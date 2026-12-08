@@ -81,14 +81,17 @@ select
     c.person_id,
     c.index_date,
     c.index_concept_id,
-    ic.concept_name as index_concept_name,
+    -- The concept id when the vocabulary lacks the concept (a subset vocabulary can).
+    coalesce(ic.concept_name, 'concept ' || cast(c.index_concept_id as string))
+        as index_concept_name,
     c.age_at_index,
     case when c.age_at_index <= 4 then '0-4'
          when c.age_at_index <= 11 then '5-11'
          else '12-17' end as age_group,
-    coalesce(gc.concept_name,
-             case p.gender_concept_id when 8507 then 'MALE' when 8532 then 'FEMALE' end,
-             'Unknown') as sex,
+    -- The two standard OMOP gender concepts; anything else, including 0 ("No matching
+    -- concept") and unknown ids, is Unknown.
+    case p.gender_concept_id when 8507 then 'MALE' when 8532 then 'FEMALE'
+         else 'Unknown' end as sex,
     coalesce(p.race_source_value, 'Unknown') as race_source_value,
     year(c.index_date) as index_year,
     c.prior_observation_days,
@@ -105,7 +108,6 @@ select
     coalesce(fv.emergency_visits, 0) as emergency_visits_followup
 from cohort as c
 inner join {{ source('cdm', 'person') }} as p on p.person_id = c.person_id
-left join {{ source('cdm', 'concept') }} as gc on gc.concept_id = p.gender_concept_id
 left join {{ source('cdm', 'concept') }} as ic on ic.concept_id = c.index_concept_id
 left join baseline_conditions as bc on bc.person_id = c.person_id
 left join followup_drugs as fd on fd.person_id = c.person_id

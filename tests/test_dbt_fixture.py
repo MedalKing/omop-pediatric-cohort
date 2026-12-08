@@ -119,7 +119,10 @@ def test_data_quality_flags_known_problems(built):
     unmapped = dq[("concept_mapped", "condition_occurrence")]
     assert unmapped["num_violated_rows"] == 1 and not unmapped["passed"]
     assert dq[("primary_key_unique", "person")]["passed"]
-    assert all(r["passed"] for r in dq.values() if r["severity"] == "error")
+    assert not [r for r in dq.values() if r["severity"] == "error" and r["status"] == "fail"]
+    # The fixture has no death records, so the checks against them say nothing.
+    death = dq[("required_fields_not_null", "death")]
+    assert death["status"] == "not evaluable" and death["passed"] is None
 
 
 def test_federated_sites_add_up(built):
@@ -128,14 +131,18 @@ def test_federated_sites_add_up(built):
         con,
         "select * from omop_results.federated_summary where kind = 'attrition' order by sort_order",
     )
-    # Steps whose count is 1-4 at either site are suppressed; the rest add up.
+    # Steps with 1-4 persons at a site are hidden; the others are rounded to the nearest
+    # 5 at each site, so the totals are within 2 + 2 of the pooled count.
     for r, expected in zip(fed, fixture_cdm.EXPECTED_ATTRITION, strict=True):
         if r["total_n"] is not None:
-            assert r["total_n"] == expected
+            assert abs(r["total_n"] - expected) <= 4
         else:
             assert r["site_a_suppressed"] or r["site_b_suppressed"]
-    exports = rows(con, "select * from omop_site_a_results.site_export")
-    assert all(r["n"] is None or r["n"] == 0 or r["n"] >= 5 for r in exports)
+    for site in ("a", "b"):
+        exports = rows(con, f"select * from omop_site_{site}_results.site_export")
+        assert exports
+        assert all(r["n"] is None or r["n"] % 5 == 0 for r in exports)
+        assert all((r["n"] is None) == r["suppressed"] for r in exports)
 
 
 def test_report_renders(built, tmp_path):

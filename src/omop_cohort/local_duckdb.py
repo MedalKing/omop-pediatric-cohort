@@ -2,8 +2,9 @@
 
 For running the dbt project without Databricks: the tests use it on a small fixture,
 and ``scripts/run_local.sh`` on the real dataset. It follows the Spark loader's rules
-(blank -> null, cast to the CDM type, count values that don't cast) closely enough for
-the dbt models; the Spark loader is the one the pipeline uses.
+(blank -> null, cast to the CDM type, fail on a missing required field, count values
+that don't cast and nulls in required fields) and writes the same load log; the Spark
+loader is the one the pipeline uses.
 
     python -m omop_cohort.local_duckdb --raw-dir data/raw/GiBleed_5.5/341fe73f27e8 \
         --db omop.duckdb --schema omop_cdm
@@ -30,13 +31,34 @@ def _cast(field: cdm.Field, expr: str) -> str:
     if field.kind == "datetime":
         # ISO strings with a trailing Z, as in GiBleed, are UTC.
         return f"try_cast(replace({expr}, 'Z', '') as TIMESTAMP)"
+    if field.kind == "integer":
+        # DuckDB would round "1.5" to 2; Spark's cast does not accept it. Only whole numbers.
+        whole = f"regexp_full_match({expr}, '\\s*-?[0-9]+\\s*')"
+        return f"case when {whole} then try_cast({expr} as BIGINT) end"
     if field.kind == "string":
         return expr
     return f"try_cast({expr} as {DUCKDB_TYPES[field.kind]})"
 
 
+LOG_COLUMNS = {
+    "table_name": "varchar",
+    "rows_loaded": "bigint",
+    "cdm_fields": "bigint",
+    "missing_fields": "varchar[]",
+    "dropped_source_fields": "varchar[]",
+    "missing_field_count": "bigint",
+    "cast_failures": "varchar",
+    "cast_failure_count": "bigint",
+    "checked_value_count": "bigint",
+    "required_null_count": "bigint",
+    "required_value_count": "bigint",
+}
+
+
 def build(raw_dir: Path, db_path: Path, schema: str = "omop_cdm") -> list[dict]:
     import duckdb
+
+    from omop_cohort.load import MissingRequiredField
 
     con = duckdb.connect(str(db_path))
     con.execute(f'create schema if not exists "{schema}"')
@@ -53,42 +75,55 @@ def build(raw_dir: Path, db_path: Path, schema: str = "omop_cdm") -> list[dict]:
             for (c,) in con.execute("select name from pragma_table_info('src')").fetchall()
         }
         spec = cdm.table_fields(table)
-        exprs, failures, missing = [], {}, []
+        missing = [f.name for f in spec if f.name not in source_cols]
+        missing_required = [f.name for f in spec if f.required and f.name not in source_cols]
+        if missing_required:
+            raise MissingRequiredField(f"{table}: required CDM fields missing: {missing_required}")
+        names = [f.name for f in spec]
+        dropped = sorted(c for c in source_cols if c not in names)
+
+        exprs, counts = [], []
         for f in spec:
-            if f.name in source_cols:
-                raw = f"nullif(trim(\"{source_cols[f.name]}\"), '')"
-            else:
-                missing.append(f.name)
-                raw = "cast(null as varchar)"
-            exprs.append(f'{_cast(f, raw)} as "{f.name}"')
-            if f.kind != "string" and f.name in source_cols:
-                n = con.execute(
-                    f"select count(*) from src where {raw} is not null and {_cast(f, raw)} is null"
-                ).fetchone()[0]
-                if n:
-                    failures[f.name] = n
+            raw = (
+                f"nullif(trim(\"{source_cols[f.name]}\"), '')"
+                if f.name in source_cols
+                else "cast(null as varchar)"
+            )
+            typed = _cast(f, raw)
+            exprs.append(f'{typed} as "{f.name}"')
+            if f.kind != "string":
+                failed = f"{raw} is not null and {typed} is null"
+                counts.append(f'count_if({failed}) as "fail__{f.name}"')
+                counts.append(f'count({raw}) as "checked__{f.name}"')
+            if f.required:
+                counts.append(f'count_if({typed} is null) as "reqnull__{f.name}"')
+        cur = con.execute(f"select count(*) as rows, {', '.join(counts)} from src")
+        row = dict(zip([d[0] for d in cur.description], cur.fetchone(), strict=True))
+        row = {k: int(v or 0) for k, v in row.items()}
+        failures = {k[6:]: v for k, v in row.items() if k.startswith("fail__") and v}
         con.execute(
             f'create or replace table "{schema}"."{table}" as select {", ".join(exprs)} from src'
         )
-        rows = con.execute(f'select count(*) from "{schema}"."{table}"').fetchone()[0]
         log.append(
             {
                 "table_name": table,
-                "rows_loaded": rows,
+                "rows_loaded": row["rows"],
                 "cdm_fields": len(spec),
+                "missing_fields": missing,
+                "dropped_source_fields": dropped,
                 "missing_field_count": len(missing),
                 "cast_failures": json.dumps(failures, sort_keys=True),
                 "cast_failure_count": sum(failures.values()),
+                "checked_value_count": sum(v for k, v in row.items() if k.startswith("checked__")),
+                "required_null_count": sum(v for k, v in row.items() if k.startswith("reqnull__")),
+                "required_value_count": row["rows"] * sum(1 for f in spec if f.required),
             }
         )
-    con.execute(
-        f'create or replace table "{schema}".etl_load_log (table_name varchar, rows_loaded bigint, '
-        "cdm_fields bigint, missing_field_count bigint, cast_failures varchar, "
-        "cast_failure_count bigint)"
-    )
+    columns = ", ".join(f"{k} {v}" for k, v in LOG_COLUMNS.items())
+    con.execute(f'create or replace table "{schema}".etl_load_log ({columns})')
     con.executemany(
-        f'insert into "{schema}".etl_load_log values (?, ?, ?, ?, ?, ?)',
-        [tuple(r.values()) for r in log],
+        f'insert into "{schema}".etl_load_log values ({", ".join("?" * len(LOG_COLUMNS))})',
+        [tuple(r[k] for k in LOG_COLUMNS) for r in log],
     )
     con.close()
     return log

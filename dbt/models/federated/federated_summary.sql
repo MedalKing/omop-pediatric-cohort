@@ -1,6 +1,9 @@
 -- The coordinator's view: each site's exported counts side by side, and their sum when
--- neither site suppressed the count. Built only from the sites' site_export tables. A
--- line that a site does not export at all (e.g. a category nobody there has) counts 0.
+-- neither site hid the count. Built only from the sites' site_export tables. The
+-- exports are rounded, so the totals are approximate (each site's count is off by at
+-- most rounding_base / 2). A line that a site does not export at all (a category nobody
+-- there has) counts 0. A site that exports the same line twice fails the test on
+-- site_export's key, not here.
 with exports as (
     select * from {{ source('site_a', 'site_export') }}
     union all

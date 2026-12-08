@@ -74,38 +74,64 @@ def _table(headers: list[str], rows: list[list], align: str | None = None) -> st
     return "\n".join(lines)
 
 
+def _is_calendar_year(label: str) -> bool:
+    """A calendar year (printed without a thousands separator), not an age in years."""
+    label = label.lower()
+    return "year" in label and "years" not in label and "person-years" not in label
+
+
 def table1_rows(rows: Rows) -> list[list]:
     out, section = [], None
     for r in rows:
+        continuous = r.get("row_type", "count" if r["median"] is None else "continuous") == (
+            "continuous"
+        )
         if r["section"] != section:
             section = r["section"]
-            if r["median"] is None and r["section"] != "Cohort":
+            if not continuous and r["section"] != "Cohort":
                 out.append([f"**{section}**", ""])
-        if r["median"] is not None:
-            sep = "" if "year" in section.lower() and "years" not in section.lower() else ","
-            q = [_num(r[k], sep=sep) for k in ("median", "q1", "q3")]
-            out.append([f"**{section}**, median [IQR]", f"{q[0]} [{q[1]}, {q[2]}]"])
+        if continuous:
+            if not r["n"]:
+                out.append([f"**{section}**, median [IQR]", "n/a (no persons)"])
+                continue
+            sep = "" if _is_calendar_year(section) else ","
+            q = [_num(r.get(k), sep=sep) for k in ("median", "q1", "q3", "min_value", "max_value")]
+            text = f"{q[0]} [{q[1]}, {q[2]}]"
+            if r.get("min_value") is not None:
+                text += f"; range {q[3]}–{q[4]}"
+            out.append([f"**{section}**, median [IQR]; range", text])
         elif r["section"] == "Cohort":
             out.append([f"**{r['characteristic']}**", _n(r["n"])])
         else:
-            out.append([f"&nbsp;&nbsp;{r['characteristic']}", f"{_n(r['n'])} ({_num(r['pct'])}%)"])
+            pct = "" if r["pct"] is None else f" ({_num(r['pct'])}%)"
+            out.append([f"&nbsp;&nbsp;{r['characteristic']}", f"{_n(r['n'])}{pct}"])
     return out
+
+
+DQ_COLUMNS = ("checks", "passed", "error", "warn", "not evaluable")
+
+
+def _dq_status(r: dict) -> str:
+    if "status" in r:
+        return r["status"]
+    return "pass" if r["passed"] else "fail"
 
 
 def dq_summary(rows: Rows) -> list[list]:
     cats: dict[str, dict[str, int]] = {}
     for r in rows:
-        c = cats.setdefault(r["category"], {"checks": 0, "passed": 0, "error": 0, "warn": 0})
+        c = cats.setdefault(r["category"], dict.fromkeys(DQ_COLUMNS, 0))
         c["checks"] += 1
-        if r["passed"]:
+        status = _dq_status(r)
+        if status == "pass":
             c["passed"] += 1
-        else:
+        elif status == "fail":
             c[r["severity"]] += 1
-    total = {k: sum(c[k] for c in cats.values()) for k in ("checks", "passed", "error", "warn")}
-    out = [
-        [cat, c["checks"], c["passed"], c["error"], c["warn"]] for cat, c in sorted(cats.items())
-    ]
-    out.append(["**Total**", *(f"**{total[k]}**" for k in ("checks", "passed", "error", "warn"))])
+        else:
+            c["not evaluable"] += 1
+    total = {k: sum(c[k] for c in cats.values()) for k in DQ_COLUMNS}
+    out = [[cat, *(c[k] for k in DQ_COLUMNS)] for cat, c in sorted(cats.items())]
+    out.append(["**Total**", *(f"**{total[k]}**" for k in DQ_COLUMNS)])
     return out
 
 
@@ -118,8 +144,14 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
     attrition = data["cohort_attrition"]
     cohort_n = attrition[-1]["persons"] if attrition else 0
     dq = data["dq_results"]
-    failed = [r for r in dq if not r["passed"]]
+    failed = [r for r in dq if _dq_status(r) == "fail"]
     src = data["cdm_source"][0] if data["cdm_source"] else {}
+    # The checksum the load recorded, not the pin in the code (they match unless someone
+    # loaded other files by hand).
+    sha = next(
+        (r["source_sha256"] for r in data["etl_load_log"] if r.get("source_sha256")),
+        GIBLEED.sha256,
+    )
 
     parts = [
         "# Paediatric asthma cohort: run report",
@@ -132,7 +164,7 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
             [
                 ["Generated", run.get("generated_at", "")],
                 ["Run", run.get("run", "")],
-                ["Dataset", f"{GIBLEED.name}, sha256 `{GIBLEED.short_sha}…` ({GIBLEED.licence})"],
+                ["Dataset", f"{GIBLEED.name}, sha256 `{sha[:12]}…` ({GIBLEED.licence})"],
                 ["Source", f"{src.get('cdm_source_name', '')}, {src.get('cdm_etl_reference', '')}"],
                 [
                     "Source CDM / vocabulary",
@@ -176,12 +208,14 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
         "",
         f"{len(dq)} checks ([docs/data_quality.md](../docs/data_quality.md)). A check passes "
         "when the share of violating rows is at or below its threshold. Error-level failures "
-        "stop the pipeline; warn-level failures are reported here.",
+        "stop the pipeline; warn-level failures are reported here. A check with no rows to "
+        "evaluate (for example checks against death records, when there are none) is *not "
+        "evaluable*: it says nothing about the data either way.",
         "",
         _table(
-            ["Category", "Checks", "Passed", "Failed (error)", "Failed (warn)"],
+            ["Category", "Checks", "Passed", "Failed (error)", "Failed (warn)", "Not evaluable"],
             dq_summary(dq),
-            "lrrrr",
+            "lrrrrr",
         ),
         "",
     ]
@@ -230,7 +264,7 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
                 "Violating",
                 "Rows",
                 "%",
-                "Passed",
+                "Result",
             ],
             [
                 [
@@ -242,7 +276,7 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
                     _n(r["num_violated_rows"]),
                     _n(r["num_denominator_rows"]),
                     _pct(r["pct_violated"]),
-                    "yes" if r["passed"] else "**no**",
+                    "**fail**" if _dq_status(r) == "fail" else _dq_status(r),
                 ]
                 for r in dq
             ],
@@ -255,7 +289,10 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
         "",
         _table(
             ["Metric", "Value"],
-            [[r["metric"], _num(r["value"])] for r in data["coverage_summary"]],
+            [
+                [r["metric"], _num(r["value"], sep="" if _is_calendar_year(r["metric"]) else ",")]
+                for r in data["coverage_summary"]
+            ],
             "lr",
         ),
         "",
@@ -281,9 +318,11 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
             "## Federated-style demo (simulation)",
             "",
             "The same dbt models ran unchanged on two site schemas, each holding half of the "
-            "persons (split by `person_id` parity), and each site exported only aggregate "
-            "counts, with counts from 1 to 4 suppressed (`<5`). The coordinator combined the "
-            "exports. This simulates the pattern; it is not federated infrastructure "
+            "persons (split by `person_id` parity). Each site exported only aggregate counts: "
+            "counts below the minimum cell size were hidden and all others rounded (to the "
+            "nearest 5 by default), so subtracting one exported count from another gives a "
+            "range, not a small number. The coordinator added up the exports, so its totals "
+            "are approximate. This simulates the pattern; it is not federated infrastructure "
             "([docs/federated.md](../docs/federated.md)).",
             "",
             _table(
@@ -291,9 +330,13 @@ def render(data: dict[str, Rows], run: dict[str, str] | None = None) -> str:
                 [
                     [
                         (f"{r['section']}: " if r["section"] else "") + r["label"],
-                        "<5" if r["site_a_suppressed"] else _n(r["site_a_n"]),
-                        "<5" if r["site_b_suppressed"] else _n(r["site_b_n"]),
-                        "n/a" if r["total_n"] is None else _n(r["total_n"]),
+                        "hidden" if r["site_a_suppressed"] else _n(r["site_a_n"]),
+                        "hidden" if r["site_b_suppressed"] else _n(r["site_b_n"]),
+                        "n/a"
+                        if r["total_n"] is None
+                        else _n(r["total_n"])
+                        if r["total_n"] == 0
+                        else f"≈ {_n(r['total_n'])}",
                     ]
                     for r in fed
                 ],

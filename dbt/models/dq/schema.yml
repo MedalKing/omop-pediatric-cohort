@@ -12,8 +12,12 @@ models:
           - accepted_values:
               arguments:
                 values: ['error', 'warn']
-      - name: passed
-        tests: [not_null]
+      - name: status
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['pass', 'fail', 'not evaluable']
 
   - name: coverage_summary
     description: Observation coverage of the data, for a paediatric question.

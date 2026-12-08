@@ -7,13 +7,14 @@ import json
 import fixture_cdm
 import pytest
 
-from omop_cohort import cdm
+from omop_cohort import cdm, local_duckdb
 from omop_cohort.load import MissingRequiredField, conform, load, read_csv, write_sites
 
 
 def test_load_casts_to_cdm_types_and_logs(spark, tmp_path):
     rows = fixture_cdm.tables()
     rows["measurement"][0]["value_as_number"] = "not a number"
+    rows["condition_occurrence"][0]["condition_start_date"] = None
     raw = fixture_cdm.write(tmp_path / "cdm", rows)
 
     log = {r["table_name"]: r for r in load(spark, raw, "spark_catalog", "t_cdm")}
@@ -30,6 +31,26 @@ def test_load_casts_to_cdm_types_and_logs(spark, tmp_path):
     assert json.loads(log["measurement"]["cast_failures"]) == {"value_as_number": 1}
     assert log["measurement"]["cast_failure_count"] == 1
     assert log["person"]["cast_failure_count"] == 0
+    # The data quality checks divide by these, so they count values, not rows.
+    assert log["condition_occurrence"]["required_null_count"] == 1
+    n_conditions = len(fixture_cdm.CONDITIONS)
+    n_required = sum(f.required for f in cdm.table_fields("condition_occurrence"))
+    assert log["condition_occurrence"]["required_value_count"] == n_conditions * n_required
+    assert log["measurement"]["checked_value_count"] > 0
+
+    # The DuckDB loader used for local runs and tests logs the same counts.
+    counts = (
+        "rows_loaded",
+        "cast_failure_count",
+        "checked_value_count",
+        "required_null_count",
+        "required_value_count",
+    )
+    duck = {
+        r["table_name"]: r for r in local_duckdb.build(raw, tmp_path / "omop.duckdb", "omop_cdm")
+    }
+    for table in cdm.CDM_TABLES:
+        assert {k: duck[table][k] for k in counts} == {k: log[table][k] for k in counts}, table
     assert spark.table("spark_catalog.t_cdm.etl_load_log").count() == len(cdm.CDM_TABLES)
 
     # Re-running overwrites rather than appends.

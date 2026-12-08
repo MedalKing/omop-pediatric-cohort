@@ -49,10 +49,26 @@ consequences worth knowing before reusing these sets on real data:
 
 ## Entry event
 
-The person's **first-ever** condition record in the *asthma* concept set (earliest
+The person's **first recorded** condition record in the *asthma* concept set (earliest
 `condition_start_date`; ties broken by `condition_occurrence_id`). Its date is the
-**index date**. Only the first diagnosis counts, so a person diagnosed first as an adult
+**index date**. Only the first record counts, so a person diagnosed first as an adult
 does not enter later as a child, and nobody enters twice.
+
+"First recorded" is not the same as "first ever": a diagnosis made before the person's
+data begins is invisible, which is what the 365-day look-back in rule 3 partly guards
+against.
+
+**Difference from ATLAS.** ATLAS's usual "first occurrence" entry event takes the first
+record *that falls within an observation period*. This definition takes the first record
+of all, and rule 1 then drops the person if that record is outside observed time. The
+stricter version is deliberate: a person whose first asthma record is unobserved would
+otherwise enter at a later, second record, which is not a first diagnosis. In GiBleed every
+first record is inside observation, so the two give the same cohort.
+
+If a person's observation periods overlap (they should not, and a data quality check
+reports it), the index date is matched to one period only: the earliest-starting one
+containing it, the longest of those, then the lowest id. The look-back and follow-up rules
+use that period.
 
 ## Inclusion rules
 
@@ -63,13 +79,21 @@ Applied in this order; the attrition table counts the persons left after each.
    person's observation periods. A record outside observed time is not a usable entry.
 2. **Aged 0–17 on the index date.** Age in completed years from the date of birth
    (`birth_datetime`, or year/month/day of birth); a person is 18 from their 18th birthday.
+   If only the year (or year and month) of birth is known, the birth date is taken as
+   1 January (or the 1st of the month), which can make a person up to a year older; the
+   data quality check `birth_date_complete` counts such persons (none in GiBleed).
 3. **At least 365 days of observation before the index date**, in the same observation
    period. A look-back window for baseline variables and to make "first diagnosis" more
    likely to be first. For children this also removes those diagnosed in their first year
-   of life, which a study might want to handle differently.
+   of life, which a study might want to handle differently. The baseline variables
+   ([variables.md](variables.md)) look back over the person's whole history before the
+   index date, not only these 365 days.
 4. **At least 365 days of observation after the index date**, in the same period, so the
    follow-up window is fully observed. This conditions on remaining in the data for a year
-   (no death or moving away), which a study of outcomes would have to justify.
+   (no death or moving away): a **selection** on the future. Children who died, moved or
+   changed provider within the year are left out, and if those are the sicker children,
+   outcome rates in the cohort are biased downwards. A study of outcomes would have to
+   justify the rule, or drop it and censor follow-up at the end of observation instead.
 5. **Exclusion: no cystic fibrosis** diagnosis on or before the index date. Cystic
    fibrosis causes airway disease that is not asthma and is treated differently. (There
    are no cystic fibrosis records in this dataset, so the rule removes nobody here; the
@@ -77,8 +101,10 @@ Applied in this order; the attrition table counts the persons left after each.
 
 ## Cohort exit
 
-`cohort_end_date` = index date + 365 days: a fixed follow-up window, which rule 4 keeps
-inside observation. The follow-up variables use the window from the index date to the
+`cohort_end_date` = index date + 365 days, or the end of the observation period if that
+comes first: a fixed follow-up window. Rule 4 already keeps the window inside observation,
+so the cap only matters if the rule's parameter is changed to fewer days than the
+follow-up. The follow-up variables use the window from the index date to the
 exit date, both included.
 
 ## What this definition is not

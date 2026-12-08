@@ -236,7 +236,7 @@ dbt/target/
 dbt/logs/
 dbt/dbt_packages/
 
-# Local DuckDB files (scripts/local_duckdb.py) and downloaded data
+# Local DuckDB files (python -m omop_cohort.local_duckdb, scripts/run_local.sh) and downloaded data
 *.duckdb
 *.duckdb.wal
 /data/

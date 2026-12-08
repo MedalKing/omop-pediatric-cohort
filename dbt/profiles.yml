@@ -1,6 +1,6 @@
 # Local runs only: the Databricks job writes its own profile for the dbt task.
 #   databricks  DATABRICKS_HOST, DATABRICKS_TOKEN, DBT_DATABRICKS_HTTP_PATH
-#   duckdb      DBT_DUCKDB_PATH (a file made by scripts/local_duckdb.py or the tests)
+#   duckdb      DBT_DUCKDB_PATH (a file made by scripts/run_local.sh, python -m omop_cohort.local_duckdb, or the tests)
 omop_pediatric:
   target: databricks
   outputs:
